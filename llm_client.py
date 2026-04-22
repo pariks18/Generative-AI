@@ -1,6 +1,9 @@
 import json
 import os
+import ssl
 from urllib import error, request
+
+import certifi
 
 
 DEFAULT_MODEL = "gpt-4o-mini"
@@ -52,6 +55,11 @@ def _fallback_response(messages):
     )
 
 
+def _build_ssl_context():
+    cert_file = os.getenv("SSL_CERT_FILE") or certifi.where()
+    return ssl.create_default_context(cafile=cert_file)
+
+
 def generate_text(messages):
     api_key = os.getenv("OPENAI_API_KEY")
     api_url = os.getenv("OPENAI_API_URL", DEFAULT_API_URL)
@@ -73,13 +81,23 @@ def generate_text(messages):
     }
 
     api_request = request.Request(api_url, data=data, headers=headers, method="POST")
+    ssl_context = _build_ssl_context()
 
     try:
-        with request.urlopen(api_request, timeout=60) as response:
+        with request.urlopen(api_request, timeout=60, context=ssl_context) as response:
             body = json.loads(response.read().decode("utf-8"))
             return body["choices"][0]["message"]["content"].strip()
     except error.HTTPError as exc:
         details = exc.read().decode("utf-8", errors="ignore")
         return f"API request failed with status {exc.code}.\n\nDetails:\n{details}"
+    except ssl.SSLCertVerificationError as exc:
+        cert_file = os.getenv("SSL_CERT_FILE") or certifi.where()
+        return (
+            "SSL certificate verification failed while calling the LLM API.\n\n"
+            f"Using CA bundle: {cert_file}\n"
+            f"Details: {exc}\n\n"
+            "If you are behind a corporate proxy or using a custom certificate, set "
+            "`SSL_CERT_FILE` to a valid PEM bundle and try again."
+        )
     except Exception as exc:
         return f"Something went wrong while calling the LLM API: {exc}"
